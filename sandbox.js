@@ -62,7 +62,26 @@ let saveFailure = "";
 let saving = false;
 let draftStore = structuredClone(DEFAULT_DIY_STORE_V2);
 let slot = "common";
+// 内存立即更新，连续输入每帧至多预览一次。交互结束与离页时强制落盘。
+let previewFrame=0, draftTimer=0;
+function queueEdit(){
+  draftStore.profiles[slot]=draftConfig;
+  if(!previewFrame)previewFrame=requestAnimationFrame(()=>{
+    previewFrame=0;
+    if(!state.sandboxOpen)return;
+    applyStageCss();
+    updateSandboxHeader();
+    refreshInspectMetrics();
+  });
+  clearTimeout(draftTimer);
+  draftTimer=setTimeout(saveDraftToStorage,180);
+}
+function flushEdit(){
+  if(draftTimer)saveDraftToStorage();
+}
 function saveDraftToStorage() {
+  clearTimeout(draftTimer);
+  draftTimer=0;
   draftStore.profiles[slot] = draftConfig;
   const result = writeDraft(draftStore);
   if (!result.ok && draftStored) showToast("草稿未暂存：" + result.error);
@@ -180,7 +199,7 @@ function stepHistory(from,to,message) {
 function undoDraft() {stepHistory(state.historyPast,state.historyFuture,"已撤销上一步改动")}
 function redoDraft() {stepHistory(state.historyFuture,state.historyPast,"已重做改动")}
 export function isDraftSynced() {
-  return matchesSaved(layoutOf(draftStore),layoutOf(activeBridge.getStore()),{ok:!saveFailure});
+  return matchesSaved(layoutOf(draftStore),activeBridge.getLayout(),{ok:!saveFailure});
 }
 
 async function syncDraftToLive({ openAfter = false } = {}) {
@@ -229,12 +248,10 @@ function showToast(msg) {
 // ============================================================================
 
 function injectSandboxStyles() {
-  let st = document.getElementById("mcd-diy-sandbox-ui-style");
-  if (!st) {
-    st = document.createElement("style");
-    st.id = "mcd-diy-sandbox-ui-style";
-    document.head.appendChild(st);
-  }
+  if (document.getElementById("mcd-diy-sandbox-ui-style")) return;
+  const st = document.createElement("style");
+  st.id = "mcd-diy-sandbox-ui-style";
+  document.head.appendChild(st);
   st.textContent = controlsCss + `
     .diy-sandbox-overlay {
       --ds-bg: #e7e4de;
@@ -517,12 +534,12 @@ function injectSandboxStyles() {
         0 2px 6px rgba(34, 31, 28, 0.06);
       overflow: hidden;
       transform-origin: top left;
-      will-change: transform;
+
     }
     .diy-device-frame[data-viewport="fluid"] {
       width: 100% !important;
       height: 100% !important;
-      transform: translateZ(0) !important;
+      transform: none !important;
       border-radius: 12px;
     }
     .diy-stage-mount {
@@ -1211,7 +1228,11 @@ function setupStageResizeObserver() {
   const canvas = document.getElementById("diy-stage-canvas");
   if (!canvas || stageResizeObserver) return;
   if (typeof ResizeObserver === "undefined") return;
-  stageResizeObserver = new ResizeObserver(() => {
+  let lastSize="";
+  stageResizeObserver = new ResizeObserver(([entry]) => {
+    const size=Math.round(entry.contentRect.width)+"x"+Math.round(entry.contentRect.height);
+    if(size===lastSize)return;
+    lastSize=size;
     if (!state.sandboxOpen) return;
     updateStageFrameDimensions();
     if (state.stageMode === "fluid") {
@@ -1257,7 +1278,7 @@ function updateStageFrameDimensions() {
     sizer.style.height = "100%";
     frame.style.width = "100%";
     frame.style.height = "100%";
-    frame.style.transform = "translateZ(0)";
+    frame.style.transform = "none";
 
     if (caption) {
       const w = Math.round(availW);
@@ -2336,7 +2357,7 @@ function bindSandboxEvents(root) {
 
   root.addEventListener("click", (e) => {
     const target = e.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof Element) || target.closest("#diy-stage-mount")) return;
 
     // 快捷模块组合
     const bundleBtn = target.closest("[data-mod-bundle]");
@@ -2628,8 +2649,7 @@ function bindSandboxEvents(root) {
       const val = Number(t.value);
       if (key && Number.isFinite(val)) {
         draftConfig = normalizeDiyConfig({ ...draftConfig, presetId: "custom", [key]: val });
-        saveDraftToStorage();
-        applyStageCss();
+        queueEdit();
         const field = t.closest(".diy-field");
         const valSpan = field?.querySelector(".diy-val");
         if (valSpan) {
@@ -2645,8 +2665,6 @@ function bindSandboxEvents(root) {
             valSpan.textContent = `${draftConfig[key]}px`;
           }
         }
-        updateSandboxHeader();
-        refreshInspectMetrics();
       }
       return;
     }
@@ -2654,14 +2672,13 @@ function bindSandboxEvents(root) {
     if (t instanceof HTMLTextAreaElement && t.id === "diy-custom-css-input") {
       draftConfig = normalizeDiyConfig({ ...draftConfig, presetId: "custom", customCss: t.value });
       if(cssBefore && cssBefore.customCss!==draftConfig.customCss) commitCss(e);
-      saveDraftToStorage();
-      applyStageCss();
-      updateSandboxHeader();
+      queueEdit();
     }
   });
 
   root.addEventListener("change", (e) => {
     const t = e.target;
+    if (t.matches?.("[data-cfg-range],#diy-custom-css-input")) flushEdit();
     if (t instanceof HTMLInputElement && t.hasAttribute("data-cfg-range") && rangeSnapshotBeforeSlide) {
       if (JSON.stringify(rangeSnapshotBeforeSlide) !== JSON.stringify(draftConfig)) {
         state.historyPast.push(previousEdit(rangeSnapshotBeforeSlide));
@@ -2891,6 +2908,7 @@ export function resetDraftConfig() {
 }
 
 export function openSandbox(bridge, { tab = null, recover = false } = {}) {
+  if (state.sandboxOpen) return true;
   if (bridge) activeBridge = bridge;
   const conn = activeBridge?.getConnectionInfo?.();
   if (!conn?.connected) {
@@ -2931,10 +2949,9 @@ export function openSandbox(bridge, { tab = null, recover = false } = {}) {
   guardStage();
   syncQuickPageSelect();
 
-  requestAnimationFrame(() => {
-    updateStageFrameDimensions();
-    applyStageCss();
-  });
+  // 在首次绘制前完成宿主定位，避免全屏面板闪现。
+  updateStageFrameDimensions();
+  applyStageCss();
   syncWbTabButtons();
   renderWorkbench();
   renderInspectFloat();
@@ -2945,6 +2962,9 @@ export function openSandbox(bridge, { tab = null, recover = false } = {}) {
 
 export function closeSandbox({ keepMcdOpen = false } = {}) {
   const overlay = document.getElementById("diy-sandbox");
+  flushEdit();
+  cancelAnimationFrame(previewFrame);
+  previewFrame=0;
   comparing=false;
   clearTimeout(lintTimer);
   clearMarks();
@@ -3026,7 +3046,7 @@ function installControls(root) {
   });
   root.arrangeTools = () => {
     const narrow = innerWidth < 720;
-    if (!narrow) tools.hidden = true;
+    if (!narrow && !tools.hidden) tools.hidden = true;
     for (const {control,anchor} of movable) {
       if (narrow && control.parentElement !== drawer) drawer.append(control);
       if (!narrow && control.parentElement === drawer) anchor.after(control);
@@ -3090,6 +3110,15 @@ function startSession(root) {
   endSession();
   session = new AbortController();
   const opts = { signal:session.signal };
+  window.addEventListener("pagehide",flushEdit,opts);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)flushEdit()},opts);
+  root.addEventListener("focusout",flushEdit,opts);
+  window.addEventListener("keydown",onSandboxKeyDown,{...opts,capture:true});
+  let measureFrame=0, previousFocus, lastHeight, lastKb=false;
+  const enqueueMeasure=()=>{
+    if(!measureFrame)measureFrame=requestAnimationFrame(()=>{measureFrame=0;measure()});
+  };
+  session.signal.addEventListener("abort",()=>cancelAnimationFrame(measureFrame));
   const probe = document.createElement("div");
   probe.id = "diy-safe-probe";
   probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
@@ -3110,29 +3139,46 @@ function startSession(root) {
     const el = document.activeElement;
     const editing = root.contains(el) && el?.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=number]');
     const kb = innerHeight - h > 100 || (editing && (innerWidth < 720 || matchMedia("(pointer: coarse)").matches));
-    root.dataset.kb = kb ? "open" : "closed";
-    root.dataset.editing = el?.closest("#mcd-root,#pa-root") ? "stage" : "diy";
-    cancelAnimationFrame(focusFrame);
-    if (kb && editing) focusFrame = requestAnimationFrame(() => {
-      if (el === document.activeElement) el?.scrollIntoView({ block:"center", behavior:"smooth" });
-    });
+    const status=kb?"open":"closed";
+    const editingArea=el?.closest("#mcd-root,#pa-root")?"stage":"diy";
+    if(root.dataset.kb!==status)root.dataset.kb=status;
+    if(root.dataset.editing!==editingArea)root.dataset.editing=editingArea;
+    if(el!==previousFocus || kb!==lastKb || h!==lastHeight){
+      lastHeight=h;
+      previousFocus=el;
+      lastKb=kb;
+      cancelAnimationFrame(focusFrame);
+      if(kb && editing)focusFrame=requestAnimationFrame(()=>{
+        if(el===document.activeElement)el?.scrollIntoView({block:"center",behavior:"instant"});
+      });
+    }
   }
-  window.visualViewport?.addEventListener("resize", measure, opts);
-  window.visualViewport?.addEventListener("scroll", measure, opts);
-  window.addEventListener("resize", measure, opts);
-  root.addEventListener("focusin", measure, opts);
-  root.addEventListener("focusout", () => queueMicrotask(() => { if (probe.isConnected) measure(); }), opts);
-  window.addEventListener("keydown", onSandboxKeyDown, {...opts,capture:true});
+  window.visualViewport?.addEventListener("resize", enqueueMeasure, opts);
+  window.visualViewport?.addEventListener("scroll", enqueueMeasure, opts);
+  window.addEventListener("resize", enqueueMeasure, opts);
+  root.addEventListener("focusin", enqueueMeasure, opts);
+  root.addEventListener("focusout", enqueueMeasure, opts);
   measure();
 }
 function guardStage() {
   const host = byId(activeBridge.rootId);
   if (!host) return;
+  // 若另一个扩展也在强制移动或隐藏同一面板，避免两边无限争夺节点。
+  let recoveries=0, since=performance.now();
   stageGuard = new MutationObserver(() => {
+    if(!state.sandboxOpen)return;
     scheduleLint();
-    if (state.sandboxOpen && (host.hidden || host.parentNode !== byId("diy-stage-mount"))) ensureMcdMountedInStage();
+    if(!host.hidden && host.parentNode===byId("diy-stage-mount"))return;
+    const now=performance.now();
+    if(now-since>1000){since=now;recoveries=0}
+    if(++recoveries>3){
+      closeSandbox();
+      activeBridge.showHostToast("宿主面板反复被隐藏或移走，已停止预览，请检查其他界面扩展");
+      return;
+    }
+    ensureMcdMountedInStage();
   });
-  host.addEventListener("scroll",scheduleLint,{capture:true,signal:session.signal});
+  host.addEventListener("scroll",()=>{if(byId("diy-lint-output"))scheduleLint()},{capture:true,signal:session.signal});
   stageGuard.observe(host, {attributes:true,attributeFilter:["hidden","data-pa-page-key"]});
   stageGuard.observe(byId("diy-stage-mount"), {childList:true});
 }
@@ -3145,6 +3191,7 @@ function endSession() {
   for (const modal of document.querySelectorAll("#diy-sandbox .diy-share-modal")) modal.hidden = true;
 }
 function requestExit() {
+  flushEdit();
   if (saving) return showToast("正在保存");
   if (!isDraftSynced() && !confirm(draftStored ? "草稿已自动暂存，确定退出沙盒吗？" : "草稿未保存，建议先备份。确定退出吗？")) return;
   closeSandbox();
@@ -3197,6 +3244,7 @@ function stageMedia(width) {
   if (!sheet) return "";
   const touch = state.stageMode === "fluid" ? matchMedia("(pointer: coarse)").matches : state.stageMode !== "desktop";
   if (width === innerWidth && touch === matchMedia("(pointer: coarse)").matches) return "";
+  if(mediaCache?.sheet===sheet && mediaCache.width===width && mediaCache.touch===touch)return mediaCache.css;
   const matches = query => query.split(",").some(part => {
     const widthTest = part.match(/\((min|max)-width:\s*(\d+)px\)/);
     if (widthTest) return widthTest[1] === "min" ? width >= +widthTest[2] : width <= +widthTest[2];
@@ -3215,7 +3263,7 @@ function stageMedia(width) {
     }
   }
   const css = rules.join("\n");
-  mediaCache = {key, sheet, css};
+  mediaCache = {key, sheet, css, width, touch};
   return css;
 }
 
@@ -3399,7 +3447,7 @@ function updateProfileControls() {
   byId("diy-independent").checked=draftStore.useDeviceProfiles;
   byId("diy-slot").disabled=!draftStore.useDeviceProfiles;
   byId("diy-slot").value=slot==="common"?deviceFor(innerWidth):slot;
-  const info=recoveryInfo();
+  const info=recoveryInfo(false);
   const warn=byId("diy-warning");
   warn.textContent=[info.warning,activeBridge.getWarning()].filter(Boolean).join(" · ");
   warn.hidden=!warn.textContent;
@@ -3589,11 +3637,11 @@ function renderBeauty(container){
 function clearMarks(){byId("diy-lint-marks")?.remove()}
 function scheduleLint(){
   clearTimeout(lintTimer);
-  lintTimer=setTimeout(lintStage,200);
+  if(state.activeTab==="beauty" && state.sandboxOpen)lintTimer=setTimeout(lintStage,200);
 }
 function lintStage(){
   const root=byId(activeBridge.rootId);
-  if(!state.sandboxOpen||!root)return;
+  if(!state.sandboxOpen||!root||state.activeTab!=="beauty")return;
   clearMarks();
   const out=byId("diy-lint-output");
   const vars=getComputedStyle(root);

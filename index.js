@@ -3,7 +3,7 @@
 // 仅在点击「打开排版沙盒」或运行 /mcd-diy 时，按需动态 import("./sandbox.js")。
 
 import {
-  DEFAULT_DIY_CONFIG, DEFAULT_DIY_STORE_V2, profileFor, inspectContract, DEVICE_MEDIA,
+  DEFAULT_DIY_CONFIG, DEFAULT_DIY_STORE_V2, layoutOf, profileFor, inspectContract, DEVICE_MEDIA,
   DIY_PRESETS,
   MODULE_DEFS,
   normalizeDiyConfig,
@@ -16,7 +16,7 @@ import {
 } from "./core.mjs";
 
 import { recoveryInfo, bindFlush, readSettings, persist, writeDraft } from "./storage.mjs";
-const EXT_VERSION = "1.3.0";
+const EXT_VERSION = "1.3.1";
 const HOME_PAGE = "https://github.com/Xiaxiii/Minecraft";
 const EXT_ID = "mcdonalds-diy";
 let booted = false;
@@ -69,7 +69,7 @@ async function commitSettings(cfg, enabled) {
 }
 let sandboxMod = null;
 let sandboxModPromise = null;
-let headObserver = null;
+
 let bodyObserver = null;
 function getConnectionInfo() {
   const host = current().api();
@@ -86,8 +86,6 @@ function ensureDiyStyleElement() {
     el = document.createElement("style");
     el.id = "mcd-diy-style";
     document.head.appendChild(el);
-  } else if (document.head.lastElementChild !== el) {
-    document.head.appendChild(el);
   }
   return el;
 }
@@ -98,23 +96,20 @@ function applyCssConfig(cfg, options = {}) {
   const normalized = inStage ? normalizeDiyConfig(cfg) : cfg;
 
   if (!inStage && (!diyEnabled || !changed(normalized))) {
-    styleEl.textContent = "";
+    if(styleEl.textContent)styleEl.textContent = "";
     document.documentElement.removeAttribute("data-mcd-diy-synced");
-    window.dispatchEvent(new Event("resize"));
+
     return;
   }
 
   const targets=inStage?[current()]:hosts.filter(h=>connected(h)&&!h.contract?.degraded);
   const css=compileDiyCss(normalized, options);
-  styleEl.textContent=targets.map(h=>h.id==="pa-root"?css.replaceAll("#mcd-root","#pa-root"):css).join("\n");
+  const next=targets.map(h=>h.id==="pa-root"?css.replaceAll("#mcd-root","#pa-root"):css).join("\n");
 
-  if (diyEnabled && changed(liveStore)) {
-    document.documentElement.setAttribute("data-mcd-diy-synced", "1");
-  } else {
-    document.documentElement.removeAttribute("data-mcd-diy-synced");
-  }
-
-  requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  if (styleEl.textContent !== next) styleEl.textContent=next;
+  // 预览更新仅影响舞台。全局 resize 会唤醒酒馆和所有扩展。
+  if (inStage) return;
+  document.documentElement.setAttribute("data-mcd-diy-synced", "1");
 }
 
 function applyLiveSyncedCss() {
@@ -713,6 +708,7 @@ function makeSandboxBridge() {
   return {
     getSyncedConfig: () => structuredClone(activeConfig()),
     getStore: () => structuredClone(liveStore),
+    getLayout: () => layoutOf(liveStore),
     getWarning: () => warnings().join("、"),
     applyCss: (cfg, opts) => applyCssConfig(cfg, opts),
     rootId:current().id,
@@ -831,26 +827,17 @@ export function startDiyCompanionExtension() {
   const queries=Object.values(DEVICE_MEDIA).map(query=>matchMedia(query));
   for (const media of queries) media.addEventListener("change",switchDevice);
 
-  // 1. 保持 #mcd-diy-style 永远位于 document.head 末尾（覆盖本体 #mcd-style）
-  headObserver = new MutationObserver(() => {
-    const diyStyle = document.getElementById("mcd-diy-style");
-    if (diyStyle && document.head.lastElementChild !== diyStyle) {
-      document.head.appendChild(diyStyle);
-    }
-  });
-  headObserver.observe(document.head, { childList: true });
-
-  // 2. 监听 document.body 直接子节点，一旦本体创建 #mcd-root 立即挂载页面守卫
-  bodyObserver = new MutationObserver(() => {
-    mountExtensionSettingsCard();
-    mountWandMenuEntry();
-    if (hosts.some(h=>document.getElementById(h.id))) {
-      attachMcdRootGuard();
-    }
+  // 选择器已有高优先级，无需与酒馆主题争抢 head 末位。
+  // 监听 document.body 直接子节点，一旦本体创建 #mcd-root 立即挂载页面守卫
+  bodyObserver = new MutationObserver(records => {
+    if (!records.some(r=>r.addedNodes.length))return;
+    if (!document.getElementById("mcd-diy-ext-settings")) mountExtensionSettingsCard();
+    if (!document.getElementById("mcd-diy-menu-entry")) mountWandMenuEntry();
+    if (hosts.some(h=>!h.root?.isConnected && document.getElementById(h.id))) attachMcdRootGuard();
   });
   bodyObserver.observe(document.body, { childList: true });
 
-  // 3. 立即应用已同步配置（零编辑器开销）
+  // 立即应用已同步配置（零编辑器开销）
   applyLiveSyncedCss();
   attachMcdRootGuard();
   mountExtensionSettingsCard();
@@ -889,7 +876,7 @@ export function startDiyCompanionExtension() {
       unbindFlush();
 
       if (sandboxMod?.isSandboxOpen()) closeDiySandbox();
-      headObserver?.disconnect();
+
       bodyObserver?.disconnect();
       for(const h of hosts){h.observer?.disconnect();h.root=null;h.contract=null}
       document.getElementById("mcd-diy-style")?.remove();

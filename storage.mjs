@@ -72,7 +72,7 @@ export const DRAFT_KEY = "mcdonalds:diy:draft:v2";
 const journal = "mcdonalds:diy:pending:v2";
 let last = structuredClone(DEFAULT_DIY_STORE_V2);
 let warning = "", recovery = null;
-export const recoveryInfo = () => ({warning, backup:structuredClone(recovery)});
+export const recoveryInfo = (includeBackup=true) => ({warning, backup:includeBackup ? structuredClone(recovery) : null});
 function readLocal(base, legacy = false) {
   try {
     const k = key(base);
@@ -173,7 +173,7 @@ export function readDraft(fallback) {
   return fallback?.profiles ? draft : draft.profiles.common;
 }
 export function writeDraft(input) {
-  const draft=asStore(input);
+  const draft=input?.profiles ? {...input} : asStore(input);
   draft.updatedAt=Math.max(Date.now(),last.updatedAt);
   return localWrite(DRAFT_KEY,JSON.stringify(draft));
 }
