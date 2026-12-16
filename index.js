@@ -16,7 +16,7 @@ import {
 } from "./core.mjs";
 
 import { recoveryInfo, bindFlush, readSettings, persist, writeDraft } from "./storage.mjs";
-const EXT_VERSION = "1.3.1";
+const EXT_VERSION = "1.3.2";
 const HOME_PAGE = "https://github.com/Xiaxiii/Minecraft";
 const EXT_ID = "mcdonalds-diy";
 let booted = false;

@@ -102,6 +102,10 @@ const state = {
   activeQuickPage: "organize",
   inspectorOpen: window.innerWidth >= 720,
   inspectedZone: null,
+  inspectedEl: null,
+  inspectedLineage: [],
+  ctxCat: "size", // "size" | "style" | "color"
+  activeHandleHud: "",
   toastMessage: "",
   toastTimer: null,
   historyPast: [],
@@ -174,6 +178,7 @@ function showLayout(layout, target) {
   applyStageCss();
   ensureStageShowingVisiblePage();
   renderWorkbench();
+  renderContextBar();
   updateSandboxHeader();
   refreshInspectMetrics();
 }
@@ -185,7 +190,10 @@ function pushDraftChange(mutator, {recordHistory=true,refresh=true}={}) {
   saveDraftToStorage();
   applyStageCss();
   ensureStageShowingVisiblePage();
-  if(refresh)renderWorkbench();
+  if(refresh){
+    renderWorkbench();
+    renderContextBar();
+  }
   updateSandboxHeader();
   refreshInspectMetrics();
 }
@@ -563,11 +571,440 @@ function injectSandboxStyles() {
       white-space: nowrap;
       pointer-events: none;
     }
+    .diy-stage-caption[hidden] { display: none !important; }
+
+    @media (max-width: 719px) {
+      .diy-stage-canvas[data-viewport="fluid"] {
+        padding: 0 !important;
+      }
+      .diy-stage-canvas:not([data-viewport="fluid"]) {
+        padding: 8px 8px 26px !important;
+      }
+      .diy-device-frame[data-viewport="fluid"] {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+      }
+      .diy-stage-canvas[data-viewport="fluid"] .diy-stage-caption {
+        bottom: calc(64px + var(--ds-sab, 0px));
+        z-index: 20;
+        background: rgba(34, 31, 28, 0.74);
+        color: #ffffff;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+      }
+      .diy-inspect-float {
+        display: none !important;
+      }
+    }
 
     .diy-sandbox-overlay[data-interact="inspect"] :is(#mcd-root,#pa-root) :is(.pa-tabs, .pa-top, .pa-subnav, .pa-toolbar, .pa-group, .pa-row, .pa-card):hover {
       outline: 2px solid rgba(180, 105, 14, 0.72) !important;
       outline-offset: -2px !important;
       cursor: pointer !important;
+    }
+
+    /* 选中方框与就地拖拽调整手柄 */
+    .diy-select-box {
+      position: absolute;
+      z-index: 23;
+      pointer-events: none;
+      border: 2px solid var(--ds-accent);
+      border-radius: 7px;
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.88),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+    .diy-select-box[hidden] { display: none !important; }
+    .diy-sel-tag {
+      position: absolute;
+      left: -2px;
+      top: -25px;
+      background: rgba(34, 31, 28, 0.9);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+      pointer-events: none;
+    }
+    .diy-select-box[data-tag-inside="1"] .diy-sel-tag {
+      top: 4px;
+      left: 4px;
+    }
+    .diy-select-box.is-resizing .diy-sel-tag {
+      background: var(--ds-accent);
+    }
+    .diy-sel-handle {
+      position: absolute;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 2;
+    }
+    .diy-sel-handle::after {
+      content: "";
+      display: block;
+      background: #ffffff;
+      border: 2px solid var(--ds-accent);
+      border-radius: 999px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+      transition: transform 0.12s, background 0.12s;
+    }
+    .diy-sel-handle.is-n {
+      top: -16px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 40px;
+      height: 32px;
+      cursor: ns-resize;
+    }
+    .diy-sel-handle.is-s {
+      bottom: -16px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 40px;
+      height: 32px;
+      cursor: ns-resize;
+    }
+    .diy-sel-handle.is-n::after,
+    .diy-sel-handle.is-s::after {
+      width: 22px;
+      height: 6px;
+    }
+    .diy-sel-handle.is-w {
+      left: -16px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 32px;
+      height: 40px;
+      cursor: ew-resize;
+    }
+    .diy-sel-handle.is-e {
+      right: -16px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 32px;
+      height: 40px;
+      cursor: ew-resize;
+    }
+    .diy-sel-handle.is-w::after,
+    .diy-sel-handle.is-e::after {
+      width: 6px;
+      height: 22px;
+    }
+    .diy-sel-handle.is-se {
+      right: -16px;
+      bottom: -16px;
+      width: 32px;
+      height: 32px;
+      cursor: nwse-resize;
+    }
+    .diy-sel-handle.is-se::after {
+      width: 12px;
+      height: 12px;
+      background: var(--ds-accent);
+      border: 2px solid #ffffff;
+    }
+    .diy-sel-handle.is-active::after {
+      background: var(--ds-accent);
+      border-color: #ffffff;
+      transform: scale(1.22);
+    }
+    .diy-select-box[data-compact-x="1"] .diy-sel-handle.is-w { display: none; }
+    .diy-select-box[data-compact-y="1"] .diy-sel-handle.is-n { display: none; }
+
+    /* 手机底部上下文轻量调节条 */
+    .diy-ctx-bar {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: var(--ds-surface);
+      border-top: 1px solid var(--ds-line-strong);
+      box-shadow: 0 -8px 24px rgba(34, 31, 28, 0.12);
+      padding-bottom: var(--ds-sab, 0px);
+      z-index: 26;
+    }
+    .diy-ctx-bar[hidden] { display: none !important; }
+    .diy-ctx-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--ds-line);
+      min-height: 40px;
+    }
+    .diy-ctx-lineage {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .diy-ctx-lineage::-webkit-scrollbar { display: none; }
+    .diy-ctx-chip {
+      appearance: none;
+      border: 1px solid var(--ds-line);
+      background: var(--ds-surface-2);
+      color: var(--ds-ink-2);
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 999px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .diy-ctx-chip.on {
+      background: var(--ds-ink);
+      border-color: var(--ds-ink);
+      color: #ffffff;
+      font-weight: 700;
+    }
+    .diy-ctx-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: none;
+    }
+    .diy-ctx-cats {
+      display: inline-flex;
+      background: var(--ds-surface-2);
+      padding: 2px;
+      border-radius: 8px;
+      gap: 1px;
+    }
+    .diy-ctx-cat {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ds-ink-2);
+      height: 25px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .diy-ctx-cat.on {
+      background: #ffffff;
+      color: var(--ds-ink);
+      font-weight: 700;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .diy-ctx-close {
+      appearance: none;
+      border: 1px solid var(--ds-line);
+      background: #ffffff;
+      color: var(--ds-ink-2);
+      width: 27px;
+      height: 27px;
+      padding: 0;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .diy-ctx-body {
+      max-height: 176px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .diy-ctx-srow {
+      display: grid;
+      grid-template-columns: 62px 28px minmax(0, 1fr) 28px 46px 26px;
+      align-items: center;
+      gap: 5px;
+    }
+    .diy-ctx-lbl {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ds-ink-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .diy-ctx-step,
+    .diy-ctx-rst {
+      appearance: none;
+      border: 1px solid var(--ds-line);
+      background: #ffffff;
+      color: var(--ds-ink);
+      height: 28px;
+      padding: 0;
+      border-radius: 7px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .diy-ctx-rst {
+      height: 26px;
+      font-size: 12px;
+      color: var(--ds-ink-2);
+      background: var(--ds-surface-2);
+    }
+    .diy-ctx-step:disabled,
+    .diy-ctx-rst:disabled {
+      opacity: 0.32;
+      cursor: default;
+    }
+    .diy-ctx-range {
+      width: 100%;
+      height: 6px;
+      accent-color: var(--ds-ink);
+      cursor: pointer;
+      margin: 0;
+    }
+    .diy-ctx-val {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ds-ink);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .diy-ctx-val.is-inherit {
+      color: var(--ds-ink-3);
+      font-weight: 500;
+    }
+    .diy-ctx-prow {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .diy-ctx-prow > .diy-ctx-lbl {
+      flex: 0 0 62px;
+    }
+    .diy-ctx-pills {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 1px 0;
+    }
+    .diy-ctx-pills::-webkit-scrollbar { display: none; }
+    .diy-ctx-pill {
+      appearance: none;
+      border: 1px solid var(--ds-line);
+      background: #ffffff;
+      color: var(--ds-ink-2);
+      height: 29px;
+      padding: 0 10px;
+      border-radius: 7px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      flex: none;
+      touch-action: manipulation;
+    }
+    .diy-ctx-pill.on {
+      background: var(--ds-ink);
+      border-color: var(--ds-ink);
+      color: #ffffff;
+    }
+    .diy-ctx-pill.is-off {
+      background: transparent;
+      border-style: dashed;
+      color: var(--ds-ink-3);
+      text-decoration: line-through;
+    }
+    .diy-ctx-crow {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .diy-ctx-crow > .diy-ctx-lbl {
+      flex: 0 0 62px;
+    }
+    .diy-ctx-color {
+      width: 34px;
+      height: 28px;
+      padding: 1px;
+      border: 1px solid var(--ds-line-strong);
+      border-radius: 6px;
+      background: #ffffff;
+      cursor: pointer;
+      flex: none;
+    }
+    .diy-ctx-swatches {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: 1 1 auto;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 3px 2px;
+    }
+    .diy-ctx-swatch {
+      appearance: none;
+      width: 23px;
+      height: 23px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(34, 31, 28, 0.22);
+      padding: 0;
+      cursor: pointer;
+      flex: none;
+    }
+    .diy-ctx-swatch.on {
+      outline: 2px solid var(--ds-accent);
+      outline-offset: 1px;
+    }
+    .diy-ctx-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .diy-ctx-hint {
+      font-size: 11px;
+      color: var(--ds-ink-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .diy-ctx-more {
+      appearance: none;
+      border: 1px solid var(--ds-line);
+      background: var(--ds-surface-2);
+      color: var(--ds-ink);
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      flex: none;
     }
 
     .diy-inspect-float {
@@ -1164,11 +1601,20 @@ function ensureSandboxDom() {
 
     <div class="diy-body">
       <section class="diy-stage-pane" aria-label="实时排版预览画布">
-        <div class="diy-stage-canvas" id="diy-stage-canvas">
+        <div class="diy-stage-canvas" id="diy-stage-canvas" data-viewport="${state.stageMode}">
           <div class="diy-stage-sizer" id="diy-stage-sizer" data-viewport="${state.stageMode}">
             <div class="diy-device-frame" id="diy-device-frame" data-viewport="${state.stageMode}">
               <div class="diy-stage-mount" id="diy-stage-mount"></div>
             </div>
+          </div>
+
+          <div class="diy-select-box" id="diy-select-box" hidden>
+            <span class="diy-sel-tag" id="diy-sel-tag"></span>
+            <span class="diy-sel-handle is-n" data-sel-handle="n" title="上下拖动调整高度或间距"></span>
+            <span class="diy-sel-handle is-s" data-sel-handle="s" title="上下拖动调整高度或间距"></span>
+            <span class="diy-sel-handle is-w" data-sel-handle="w" title="左右拖动调整宽度或边距"></span>
+            <span class="diy-sel-handle is-e" data-sel-handle="e" title="左右拖动调整宽度或边距"></span>
+            <span class="diy-sel-handle is-se" data-sel-handle="se" title="拖动调整圆角"></span>
           </div>
 
           <div class="diy-inspect-float" id="diy-inspect-float" hidden>
@@ -1179,6 +1625,21 @@ function ensureSandboxDom() {
           </div>
 
           <div class="diy-stage-caption" id="diy-stage-caption">390 × 780 · 点击画布区块可直接排版</div>
+        </div>
+
+        <div class="diy-ctx-bar" id="diy-ctx-bar" hidden aria-label="选中组件快捷调节">
+          <div class="diy-ctx-head">
+            <div class="diy-ctx-lineage" id="diy-ctx-lineage"></div>
+            <div class="diy-ctx-right">
+              <div class="diy-ctx-cats" id="diy-ctx-cats" role="tablist">
+                <button type="button" class="diy-ctx-cat on" data-ctx-cat="size">尺寸</button>
+                <button type="button" class="diy-ctx-cat" data-ctx-cat="style">样式</button>
+                <button type="button" class="diy-ctx-cat" data-ctx-cat="color">配色</button>
+              </div>
+              <button type="button" class="diy-ctx-close" id="diy-ctx-close" aria-label="收起调节条" title="收起">${ICONS.close}</button>
+            </div>
+          </div>
+          <div class="diy-ctx-body" id="diy-ctx-body"></div>
         </div>
 
         <div class="diy-toast" id="diy-toast" hidden></div>
@@ -1218,6 +1679,8 @@ function ensureSandboxDom() {
   document.body.appendChild(root);
   installControls(root);
   bindSandboxEvents(root);
+  bindSelectBoxDrag(root);
+  bindContextBarEvents(root);
   setupStageResizeObserver();
   syncQuickPageSelect();
   updateStageFrameDimensions();
@@ -1238,6 +1701,7 @@ function setupStageResizeObserver() {
     if (state.stageMode === "fluid") {
       applyStageCss();
     }
+    scheduleSyncSelectBox();
   });
   stageResizeObserver.observe(canvas);
 }
@@ -1250,11 +1714,14 @@ function updateStageFrameDimensions() {
   if (!canvas || !sizer || !frame) return;
 
   const vp = STAGE_VIEWPORTS.find((v) => v.id === state.stageMode) || STAGE_VIEWPORTS[0];
+  canvas.setAttribute("data-viewport", vp.id);
   sizer.setAttribute("data-viewport", vp.id);
   frame.setAttribute("data-viewport", vp.id);
 
-  const availW = Math.max(240, canvas.clientWidth - 32);
-  const availH = Math.max(240, canvas.clientHeight - 48);
+  const isNarrow = window.innerWidth < 720;
+  const mobileFluid = isNarrow && !(vp.width > 0 && vp.height > 0);
+  const availW = mobileFluid ? Math.max(180, canvas.clientWidth) : Math.max(200, canvas.clientWidth - (isNarrow ? 16 : 32));
+  const availH = mobileFluid ? Math.max(160, canvas.clientHeight) : Math.max(180, canvas.clientHeight - (isNarrow ? 34 : 48));
 
   if (vp.width > 0 && vp.height > 0) {
     const scale = Math.min(1, availW / vp.width, availH / vp.height);
@@ -1268,6 +1735,7 @@ function updateStageFrameDimensions() {
     frame.style.transform = `scale(${scale})`;
 
     if (caption) {
+      caption.hidden = isNarrow && (Boolean(state.inspectedZone) || state.inspectorOpen);
       const pct = Math.round(scale * 100);
       const hint = state.interactMode === "inspect" ? "点击画布区块可直接排版" : "实机试用模式";
       caption.textContent = `${vp.width} × ${vp.height} · ${pct}% · ${hint}`;
@@ -1281,12 +1749,20 @@ function updateStageFrameDimensions() {
     frame.style.transform = "none";
 
     if (caption) {
-      const w = Math.round(availW);
-      const h = Math.round(availH);
-      const hint = state.interactMode === "inspect" ? "点击画布区块可直接排版" : "实机试用模式";
-      caption.textContent = `自适应 ${w} × ${h} · ${hint}`;
+      if (mobileFluid) {
+        const showHint = state.interactMode === "inspect" && !state.inspectedZone && !state.inspectorOpen;
+        caption.hidden = !showHint;
+        caption.textContent = "点选画面任意方框 · 拖边缘可直接调大小";
+      } else {
+        caption.hidden = false;
+        const w = Math.round(availW);
+        const h = Math.round(availH);
+        const hint = state.interactMode === "inspect" ? "点击画布区块可直接排版" : "实机试用模式";
+        caption.textContent = `自适应 ${w} × ${h} · ${hint}`;
+      }
     }
   }
+  scheduleSyncSelectBox();
 }
 
 function updateSandboxHeader() {
@@ -1316,115 +1792,936 @@ function updateSandboxHeader() {
 }
 
 // ============================================================================
-// 画布点选检测与就地快编浮动条
+// 画布点选检测、选框拖拽调尺寸与手机底部上下文调节条
 // ============================================================================
+
+const ZONE_META = {
+  tabs: { title: "主导航栏", tab: "shell", section: "sec-nav", selector: ".pa-tabs" },
+  top: { title: "顶栏标题", tab: "shell", section: "sec-header", selector: ".pa-top" },
+  subnav: { title: "二级页签", tab: "shell", section: "sec-header", selector: ".pa-subnav" },
+  toolbar: { title: "工具栏", tab: "shell", section: "sec-skeleton", selector: ".pa-toolbar" },
+  row: { title: "条目行", tab: "list", section: "sec-row", selector: ".pa-row" },
+  group: { title: "分组框", tab: "list", section: "sec-group", selector: ".pa-group" },
+  card: { title: "卡片", tab: "type", section: "sec-controls", selector: ":is(.pa-card, .pa-sitecard, .pa-sgroup)" },
+  button: { title: "按钮", tab: "beauty", section: "", selector: "button" }
+};
+
+const QUICK_SWATCHES = ["#221f1c", "#5b554e", "#ffffff", "#f5efe6", "#7a3b4e", "#b4690e", "#2b4c7e", "#1e2024"];
+
+function describeZoneMetrics(zoneId, el) {
+  const s = state.stageScale || 1;
+  const logical = (px) => Math.round(px / s);
+  const rect = el?.getBoundingClientRect?.();
+  if (zoneId === "row") {
+    const h = rect?.height ? logical(rect.height) : draftConfig.rowHeight;
+    return `行高 ${h}px · 字号 ${draftConfig.baseFontSize}px`;
+  }
+  if (zoneId === "group") {
+    return rect?.width
+      ? `间距 ${draftConfig.groupGap}px · 宽 ${logical(rect.width)}px`
+      : `间距 ${draftConfig.groupGap}px · 圆角 ${draftConfig.groupRadius}px`;
+  }
+  if (zoneId === "toolbar") {
+    const pos = draftConfig.toolbarPosition === "bottom" ? "沉底" : "置顶";
+    return rect?.height ? `${pos} · ${logical(rect.height)}px` : pos;
+  }
+  if (zoneId === "top" || zoneId === "subnav") {
+    return rect?.height ? `高 ${logical(rect.height)}px` : "";
+  }
+  if (rect?.width && rect?.height) {
+    return `${logical(rect.width)}×${logical(rect.height)}px`;
+  }
+  return "";
+}
+
+function revealInspectedInScroller(el) {
+  const scroller = el?.closest?.(".pa-scroll");
+  if (!scroller) return;
+  const sr = scroller.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  if (!sr.height || !er.height) return;
+  const pad = 18;
+  if (er.bottom > sr.bottom - pad) {
+    scroller.scrollTop += er.bottom - (sr.bottom - pad);
+  } else if (er.top < sr.top + pad) {
+    scroller.scrollTop -= (sr.top + pad) - er.top;
+  }
+}
+
+function selectZoneTarget(zoneId, el, lineage = null) {
+  const meta = ZONE_META[zoneId];
+  if (!meta) return;
+  state.inspectedEl = el || null;
+  if (lineage) state.inspectedLineage = lineage;
+  state.inspectedZone = {
+    zoneId,
+    title: meta.title,
+    metrics: describeZoneMetrics(zoneId, el),
+    tab: meta.tab,
+    section: meta.section
+  };
+
+  // 手机端点选画布区块时优先使用底部轻量上下文条，不挤压主画布
+  if (window.innerWidth < 720 && state.inspectorOpen) {
+    state.inspectorOpen = false;
+    byId("diy-sandbox")?.setAttribute("data-inspector", "closed");
+  }
+
+  if (zoneId === "button") {
+    beautyTab = "component";
+    zone = "button";
+  }
+  if (state.activeTab !== meta.tab) {
+    state.activeTab = meta.tab;
+    syncWbTabButtons();
+  }
+  renderWorkbench();
+  renderInspectFloat();
+  renderContextBar();
+
+  if (meta.section && state.inspectorOpen) {
+    const secEl = document.getElementById(meta.section);
+    secEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }
+
+  requestAnimationFrame(() => {
+    updateStageFrameDimensions();
+    if (state.stageMode === "fluid") applyStageCss();
+    if (window.innerWidth < 720 && state.inspectedEl) {
+      revealInspectedInScroller(state.inspectedEl);
+    }
+    syncSelectBox();
+  });
+}
+
+function clearSelection() {
+  state.inspectedZone = null;
+  state.inspectedEl = null;
+  state.inspectedLineage = [];
+  state.activeHandleHud = "";
+  renderInspectFloat();
+  renderContextBar();
+  syncSelectBox();
+  if (state.inspectorOpen) renderWorkbench();
+  requestAnimationFrame(() => {
+    updateStageFrameDimensions();
+    if (state.stageMode === "fluid") applyStageCss();
+  });
+}
 
 function inspectElementInStage(target) {
   const mcdRoot = byId(activeBridge.rootId);
   if (!mcdRoot || !mcdRoot.contains(target)) return;
 
-  const rowEl = target.closest(".pa-row");
-  const groupEl = target.closest(".pa-group");
   const tabsEl = target.closest(".pa-tabs");
   const topEl = target.closest(".pa-top");
   const subnavEl = target.closest(".pa-subnav");
   const toolbarEl = target.closest(".pa-toolbar");
+  const rowEl = target.closest(".pa-row");
+  const groupEl = target.closest(".pa-group");
   const cardEl = target.closest(".pa-card, .pa-sitecard, .pa-sgroup");
+  const btnEl = target.closest("button");
 
-  const s = state.stageScale || 1;
-  const logical = (px) => Math.round(px / s);
+  let primaryId = "";
+  let primaryEl = null;
+  if (tabsEl) { primaryId = "tabs"; primaryEl = tabsEl; }
+  else if (topEl) { primaryId = "top"; primaryEl = topEl; }
+  else if (subnavEl) { primaryId = "subnav"; primaryEl = subnavEl; }
+  else if (toolbarEl) { primaryId = "toolbar"; primaryEl = toolbarEl; }
+  else if (rowEl) { primaryId = "row"; primaryEl = rowEl; }
+  else if (groupEl) { primaryId = "group"; primaryEl = groupEl; }
+  else if (cardEl) { primaryId = "card"; primaryEl = cardEl; }
+  else if (btnEl) { primaryId = "button"; primaryEl = btnEl; }
+  else return;
 
-  if (tabsEl) {
-    const rect = tabsEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "tabs",
-      title: "主导航栏",
-      metrics: `${logical(rect.width)}×${logical(rect.height)}px`,
-      tab: "shell",
-      section: "sec-nav"
-    };
-  } else if (topEl) {
-    const rect = topEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "top",
-      title: "顶栏标题",
-      metrics: `高 ${logical(rect.height)}px`,
-      tab: "shell",
-      section: "sec-header"
-    };
-  } else if (subnavEl) {
-    const rect = subnavEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "subnav",
-      title: "二级页签",
-      metrics: `高 ${logical(rect.height)}px`,
-      tab: "shell",
-      section: "sec-header"
-    };
-  } else if (toolbarEl) {
-    const rect = toolbarEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "toolbar",
-      title: "工具栏",
-      metrics: `${draftConfig.toolbarPosition === "bottom" ? "沉底" : "置顶"} · ${logical(rect.height)}px`,
-      tab: "shell",
-      section: "sec-skeleton"
-    };
-  } else if (rowEl) {
-    const rect = rowEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "row",
-      title: "条目行",
-      metrics: `行高 ${logical(rect.height)}px · 字号 ${draftConfig.baseFontSize}px`,
-      tab: "list",
-      section: "sec-row"
-    };
-  } else if (groupEl) {
-    const rect = groupEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "group",
-      title: "分组框",
-      metrics: `间距 ${draftConfig.groupGap}px · 宽 ${logical(rect.width)}px`,
-      tab: "list",
-      section: "sec-group"
-    };
-  } else if (cardEl) {
-    const rect = cardEl.getBoundingClientRect();
-    state.inspectedZone = {
-      zoneId: "card",
-      title: "卡片",
-      metrics: `${logical(rect.width)}×${logical(rect.height)}px`,
-      tab: "type",
-      section: "sec-controls"
-    };
-  } else {
+  // 记录点击处的层级链（如 分组框 › 条目行 › 按钮），手机底部条可一键切换父子目标
+  const lineage = [];
+  const pushItem = (zid, node) => {
+    if (node && mcdRoot.contains(node) && !lineage.some((x) => x.zoneId === zid)) {
+      lineage.push({ zoneId: zid, title: ZONE_META[zid].title, el: node });
+    }
+  };
+  if (groupEl) pushItem("group", groupEl);
+  if (cardEl) pushItem("card", cardEl);
+  if (tabsEl) pushItem("tabs", tabsEl);
+  if (topEl) pushItem("top", topEl);
+  if (subnavEl) pushItem("subnav", subnavEl);
+  if (toolbarEl) pushItem("toolbar", toolbarEl);
+  if (rowEl) pushItem("row", rowEl);
+  if (btnEl && primaryId !== "tabs" && primaryId !== "subnav") pushItem("button", btnEl);
+
+  selectZoneTarget(primaryId, primaryEl, lineage);
+}
+
+let selectBoxFrame = 0;
+function scheduleSyncSelectBox() {
+  if (!state.inspectedZone || selectBoxFrame) return;
+  selectBoxFrame = requestAnimationFrame(() => {
+    selectBoxFrame = 0;
+    syncSelectBox();
+  });
+}
+
+function resolveInspectedElement() {
+  if (!state.inspectedZone || !activeBridge) return null;
+  const mcdRoot = byId(activeBridge.rootId);
+  if (!mcdRoot) return null;
+  const cur = state.inspectedEl;
+  if (cur && cur.isConnected && mcdRoot.contains(cur) && cur.getClientRects().length > 0) {
+    return cur;
+  }
+  const sel = ZONE_META[state.inspectedZone.zoneId]?.selector;
+  if (!sel) return null;
+  for (const node of mcdRoot.querySelectorAll(sel)) {
+    if (node.getClientRects().length > 0) {
+      state.inspectedEl = node;
+      return node;
+    }
+  }
+  return null;
+}
+
+function syncSelectBox() {
+  const box = document.getElementById("diy-select-box");
+  const tag = document.getElementById("diy-sel-tag");
+  const canvas = document.getElementById("diy-stage-canvas");
+  const frame = document.getElementById("diy-device-frame");
+  if (!box || !tag || !canvas || !frame) return;
+
+  if (!state.sandboxOpen || state.interactMode !== "inspect" || !state.inspectedZone || comparing) {
+    box.hidden = true;
     return;
   }
 
-  if (state.activeTab !== state.inspectedZone.tab) {
-    state.activeTab = state.inspectedZone.tab;
-    syncWbTabButtons();
+  const el = resolveInspectedElement();
+  if (!el) {
+    box.hidden = true;
+    return;
   }
-  renderWorkbench();
-  renderInspectFloat();
 
-  if (state.inspectedZone.section && state.inspectorOpen) {
-    const secEl = document.getElementById(state.inspectedZone.section);
-    secEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  const canvasRect = canvas.getBoundingClientRect();
+  const frameRect = frame.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const left = Math.max(r.left, frameRect.left);
+  const top = Math.max(r.top, frameRect.top);
+  const right = Math.min(r.right, frameRect.right);
+  const bottom = Math.min(r.bottom, frameRect.bottom);
+  const w = right - left;
+  const h = bottom - top;
+  if (w < 8 || h < 8) {
+    box.hidden = true;
+    return;
+  }
+
+  box.hidden = false;
+  box.style.left = `${Math.round(left - canvasRect.left)}px`;
+  box.style.top = `${Math.round(top - canvasRect.top)}px`;
+  box.style.width = `${Math.round(w)}px`;
+  box.style.height = `${Math.round(h)}px`;
+  box.setAttribute("data-tag-inside", top - canvasRect.top < 26 ? "1" : "0");
+  box.setAttribute("data-compact-x", w < 54 ? "1" : "0");
+  box.setAttribute("data-compact-y", h < 34 ? "1" : "0");
+
+  const s = state.stageScale || 1;
+  const lw = Math.round(r.width / s);
+  const lh = Math.round(r.height / s);
+  tag.textContent = state.activeHandleHud || `${state.inspectedZone.title} · ${lw}×${lh}`;
+}
+
+function effectiveNavSide() {
+  if (draftConfig.navPosition !== "auto") return draftConfig.navPosition;
+  const vp = STAGE_VIEWPORTS.find((v) => v.id === state.stageMode);
+  const w = vp?.width || byId("diy-device-frame")?.clientWidth || window.innerWidth;
+  return w >= 1000 ? "left" : "bottom";
+}
+
+function getHandleSpec(zoneId, dir) {
+  if (zoneId === "row") {
+    if (dir === "n" || dir === "s") {
+      return { label: "条目行高", kind: "cfg", key: "rowHeight", min: 28, max: 56, step: 1, axis: "y", sign: dir === "s" ? 1 : -1 };
+    }
+    if (dir === "w" || dir === "e") {
+      return { label: "左右内距", kind: "cfg", key: "rowPaddingX", min: 4, max: 24, step: 1, axis: "x", sign: dir === "w" ? 1 : -1 };
+    }
+    return { label: "条目圆角", kind: "beauty", key: "row.border-radius", min: 0, max: 40, step: 1, axis: "diag", sign: -0.5, fallback: Math.min(8, draftConfig.radiusScale) };
+  }
+  if (zoneId === "group") {
+    if (dir === "w" || dir === "e") {
+      return { label: "左右边距", kind: "cfg", key: "pagePaddingX", min: 4, max: 36, step: 1, axis: "x", sign: dir === "w" ? 1 : -1 };
+    }
+    if (dir === "n" || dir === "s") {
+      return { label: "分组间距", kind: "cfg", key: "groupGap", min: 0, max: 20, step: 1, axis: "y", sign: dir === "s" ? 1 : -1 };
+    }
+    return { label: "分组圆角", kind: "cfg", key: "groupRadius", min: 0, max: 22, step: 1, axis: "diag", sign: -0.5 };
+  }
+  if (zoneId === "tabs") {
+    const side = effectiveNavSide();
+    if (side === "left" || side === "right") {
+      if (dir === "w" || dir === "e") {
+        return { label: "侧栏宽度", kind: "cfg", key: "sidebarWidth", min: 140, max: 280, step: 2, axis: "x", sign: side === "left" ? 1 : -1 };
+      }
+      if (dir === "n" || dir === "s") {
+        return { label: "导航内距", kind: "beauty", key: "tabs.padding", min: 0, max: 40, step: 1, axis: "y", sign: dir === "s" ? 0.5 : -0.5, fallback: 10 };
+      }
+    } else {
+      if (dir === "n" || dir === "s") {
+        return { label: "导航内距", kind: "beauty", key: "tabs.padding", min: 0, max: 40, step: 1, axis: "y", sign: dir === "n" ? -0.5 : 0.5, fallback: 5 };
+      }
+      if (dir === "w" || dir === "e") {
+        return { label: "导航外距", kind: "beauty", key: "tabs.margin", min: 0, max: 40, step: 1, axis: "x", sign: dir === "w" ? 1 : -1, fallback: 10 };
+      }
+    }
+    return { label: "导航圆角", kind: "beauty", key: "tabs.border-radius", min: 0, max: 40, step: 1, axis: "diag", sign: -0.5, fallback: draftConfig.mobileNavStyle === "dock" ? 0 : 26 };
+  }
+  if (zoneId === "toolbar" || zoneId === "card") {
+    if (dir === "w" || dir === "e") {
+      return { label: "左右边距", kind: "cfg", key: "pagePaddingX", min: 4, max: 36, step: 1, axis: "x", sign: dir === "w" ? 1 : -1 };
+    }
+    if (dir === "n" || dir === "s") {
+      return { label: `${ZONE_META[zoneId].title}内距`, kind: "beauty", key: `${zoneId}.padding`, min: 0, max: 40, step: 1, axis: "y", sign: dir === "s" ? 0.5 : -0.5, fallback: zoneId === "card" ? 12 : 8 };
+    }
+    return zoneId === "card"
+      ? { label: "全局圆角", kind: "cfg", key: "radiusScale", min: 0, max: 20, step: 1, axis: "diag", sign: -0.5 }
+      : { label: "工具栏圆角", kind: "beauty", key: "toolbar.border-radius", min: 0, max: 40, step: 1, axis: "diag", sign: -0.5, fallback: 0 };
+  }
+  const title = ZONE_META[zoneId]?.title || "组件";
+  if (dir === "n" || dir === "s") {
+    return { label: `${title}内距`, kind: "beauty", key: `${zoneId}.padding`, min: 0, max: 40, step: 1, axis: "y", sign: dir === "s" ? 0.5 : -0.5, fallback: 8 };
+  }
+  if (dir === "w" || dir === "e") {
+    return { label: `${title}外距`, kind: "beauty", key: `${zoneId}.margin`, min: 0, max: 40, step: 1, axis: "x", sign: dir === "w" ? 0.5 : -0.5, fallback: 0 };
+  }
+  return { label: `${title}圆角`, kind: "beauty", key: `${zoneId}.border-radius`, min: 0, max: 40, step: 1, axis: "diag", sign: -0.5, fallback: draftConfig.radiusScale };
+}
+
+function bindSelectBoxDrag(root) {
+  const box = root.querySelector("#diy-select-box");
+  if (!box) return;
+  let drag = null;
+
+  box.addEventListener("pointerdown", (e) => {
+    const handle = e.target instanceof Element ? e.target.closest("[data-sel-handle]") : null;
+    if (!handle || !state.inspectedZone) return;
+    const dir = handle.getAttribute("data-sel-handle");
+    const spec = getHandleSpec(state.inspectedZone.zoneId, dir);
+    if (!spec) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    handle.setPointerCapture?.(e.pointerId);
+    handle.classList.add("is-active");
+    box.classList.add("is-resizing");
+
+    const startVal = spec.kind === "cfg"
+      ? Number(draftConfig[spec.key])
+      : Number(draftConfig.beauty[spec.key] ?? spec.fallback ?? 0);
+
+    drag = {
+      pointerId: e.pointerId,
+      handle,
+      spec,
+      startX: e.clientX,
+      startY: e.clientY,
+      startVal,
+      before: structuredClone(draftConfig)
+    };
+    state.activeHandleHud = `${spec.label} · ${startVal}px`;
+    syncSelectBox();
+  });
+
+  box.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    e.preventDefault();
+    const s = state.stageScale || 1;
+    const dx = (e.clientX - drag.startX) / s;
+    const dy = (e.clientY - drag.startY) / s;
+    const rawDelta = drag.spec.axis === "x" ? dx : drag.spec.axis === "y" ? dy : (dx + dy) / 2;
+    const stepped = Math.round((drag.startVal + rawDelta * drag.spec.sign) / drag.spec.step) * drag.spec.step;
+    const nextVal = Math.min(drag.spec.max, Math.max(drag.spec.min, Math.round(stepped)));
+
+    if (drag.spec.kind === "cfg") {
+      const extra = drag.spec.key === "sidebarWidth" ? { sidebarCompact: false } : {};
+      draftConfig = normalizeDiyConfig({ ...draftConfig, presetId: "custom", ...extra, [drag.spec.key]: nextVal });
+    } else {
+      draftConfig = normalizeDiyConfig({
+        ...draftConfig,
+        presetId: "custom",
+        beauty: { ...draftConfig.beauty, [drag.spec.key]: nextVal }
+      });
+    }
+    state.activeHandleHud = `${drag.spec.label} · ${nextVal}px`;
+    queueEdit();
+    syncContextLiveValues();
+  });
+
+  const finishDrag = (e) => {
+    if (!drag || (e.pointerId != null && e.pointerId !== drag.pointerId)) return;
+    drag.handle.classList.remove("is-active");
+    box.classList.remove("is-resizing");
+    const before = drag.before;
+    drag = null;
+    state.activeHandleHud = "";
+    flushEdit();
+    if (JSON.stringify(before) !== JSON.stringify(draftConfig)) {
+      const layout = layoutOf(draftStore);
+      layout.profiles[slot] = before;
+      state.historyPast.push({ layout, slot });
+      if (state.historyPast.length > 40) state.historyPast.shift();
+      state.historyFuture = [];
+      updateSandboxHeader();
+    }
+    renderContextBar();
+    if (state.inspectorOpen) renderWorkbench();
+    syncSelectBox();
+  };
+
+  box.addEventListener("pointerup", finishDrag);
+  box.addEventListener("pointercancel", finishDrag);
+}
+
+function formatCfgVal(key, val) {
+  if (key === "contentMaxWidth") return val === 0 ? "铺满" : `${val}px`;
+  if (key === "lineHeight") return (val / 100).toFixed(2);
+  if (key === "letterSpacing") return val > 0 ? `+${val}` : String(val);
+  if (["titleScale", "metaScale", "borderStrength", "switchScale"].includes(key)) return `${val}%`;
+  return `${val}px`;
+}
+
+function syncContextLiveValues() {
+  const bar = document.getElementById("diy-ctx-bar");
+  if (!bar || bar.hidden) return;
+  for (const input of bar.querySelectorAll("input.diy-ctx-range[data-ctx-range]")) {
+    const key = input.getAttribute("data-ctx-range");
+    const kind = input.getAttribute("data-ctx-kind");
+    if (kind === "cfg") {
+      const v = draftConfig[key];
+      if (document.activeElement !== input) input.value = String(v);
+      const badge = bar.querySelector(`[data-ctx-val="cfg:${key}"]`);
+      if (badge) badge.textContent = formatCfgVal(key, v);
+      const rst = bar.querySelector(`[data-ctx-reset="${key}"][data-ctx-kind="cfg"]`);
+      if (rst) rst.disabled = v === DEFAULT_DIY_CONFIG[key];
+    } else if (kind === "beauty") {
+      const raw = draftConfig.beauty[key];
+      const unit = input.getAttribute("data-ctx-unit") || "px";
+      if (raw != null && document.activeElement !== input) input.value = String(raw);
+      const badge = bar.querySelector(`[data-ctx-val="beauty:${key}"]`);
+      if (badge) {
+        badge.textContent = raw == null ? "继承" : `${raw}${unit}`;
+        badge.classList.toggle("is-inherit", raw == null);
+      }
+      const rst = bar.querySelector(`[data-ctx-reset="${key}"][data-ctx-kind="beauty"]`);
+      if (rst) rst.disabled = raw == null;
+    }
   }
 }
 
-function refreshInspectMetrics() {
-  if (!state.inspectedZone) return;
-  const z = state.inspectedZone;
-  if (z.zoneId === "row") {
-    z.metrics = `行高 ${draftConfig.rowHeight}px · 字号 ${draftConfig.baseFontSize}px`;
-  } else if (z.zoneId === "group") {
-    z.metrics = `间距 ${draftConfig.groupGap}px · 圆角 ${draftConfig.groupRadius}px`;
-  } else if (z.zoneId === "toolbar") {
-    z.metrics = draftConfig.toolbarPosition === "bottom" ? "沉底" : "置顶";
+function renderContextBar() {
+  const bar = document.getElementById("diy-ctx-bar");
+  const lineageEl = document.getElementById("diy-ctx-lineage");
+  const bodyEl = document.getElementById("diy-ctx-body");
+  if (!bar || !lineageEl || !bodyEl) return;
+
+  const show = state.sandboxOpen && state.interactMode === "inspect" && Boolean(state.inspectedZone) && !state.inspectorOpen && window.innerWidth < 720;
+  if (!show) {
+    bar.hidden = true;
+    return;
   }
+  bar.hidden = false;
+
+  const z = state.inspectedZone;
+  const zid = z.zoneId;
+  const c = draftConfig;
+  const b = c.beauty;
+
+  const chips = state.inspectedLineage.length
+    ? state.inspectedLineage
+    : [{ zoneId: zid, title: z.title, el: state.inspectedEl }];
+  lineageEl.innerHTML = chips
+    .map(
+      (item, idx) =>
+        `<button type="button" class="diy-ctx-chip ${item.zoneId === zid ? "on" : ""}" data-ctx-target="${idx}">${item.title}</button>`
+    )
+    .join("");
+
+  bar.querySelectorAll("#diy-ctx-cats .diy-ctx-cat").forEach((btn) => {
+    btn.classList.toggle("on", btn.getAttribute("data-ctx-cat") === state.ctxCat);
+  });
+
+  const cfgSlider = (key, label, min, max, step = 1) => {
+    const val = c[key];
+    const isDef = val === DEFAULT_DIY_CONFIG[key];
+    return `
+      <div class="diy-ctx-srow">
+        <span class="diy-ctx-lbl">${label}</span>
+        <button type="button" class="diy-ctx-step" data-ctx-step="${key}" data-ctx-kind="cfg" data-delta="${-step}" aria-label="${label}减小">−</button>
+        <input type="range" class="diy-ctx-range" min="${min}" max="${max}" step="${step}" value="${val}" data-ctx-range="${key}" data-ctx-kind="cfg" aria-label="${label}">
+        <button type="button" class="diy-ctx-step" data-ctx-step="${key}" data-ctx-kind="cfg" data-delta="${step}" aria-label="${label}增大">+</button>
+        <span class="diy-ctx-val" data-ctx-val="cfg:${key}">${formatCfgVal(key, val)}</span>
+        <button type="button" class="diy-ctx-rst" data-ctx-reset="${key}" data-ctx-kind="cfg" title="恢复默认" ${isDef ? "disabled" : ""}>↺</button>
+      </div>
+    `;
+  };
+
+  const btySlider = (bKey, label, min, max, fallback, unit = "px") => {
+    const raw = b[bKey];
+    const val = raw ?? fallback;
+    return `
+      <div class="diy-ctx-srow">
+        <span class="diy-ctx-lbl">${label}</span>
+        <button type="button" class="diy-ctx-step" data-ctx-step="${bKey}" data-ctx-kind="beauty" data-min="${min}" data-max="${max}" data-fallback="${fallback}" data-delta="-1" aria-label="${label}减小">−</button>
+        <input type="range" class="diy-ctx-range" min="${min}" max="${max}" step="1" value="${val}" data-ctx-range="${bKey}" data-ctx-kind="beauty" data-ctx-unit="${unit}" aria-label="${label}">
+        <button type="button" class="diy-ctx-step" data-ctx-step="${bKey}" data-ctx-kind="beauty" data-min="${min}" data-max="${max}" data-fallback="${fallback}" data-delta="1" aria-label="${label}增大">+</button>
+        <span class="diy-ctx-val ${raw == null ? "is-inherit" : ""}" data-ctx-val="beauty:${bKey}">${raw == null ? "继承" : `${raw}${unit}`}</span>
+        <button type="button" class="diy-ctx-rst" data-ctx-reset="${bKey}" data-ctx-kind="beauty" title="恢复继承" ${raw == null ? "disabled" : ""}>↺</button>
+      </div>
+    `;
+  };
+
+  const pillRow = (label, pillsHtml) => `
+    <div class="diy-ctx-prow">
+      <span class="diy-ctx-lbl">${label}</span>
+      <div class="diy-ctx-pills">${pillsHtml}</div>
+    </div>
+  `;
+
+  const cfgPills = (label, key, opts, kind = "str") =>
+    pillRow(
+      label,
+      opts
+        .map(([val, text]) => {
+          const active = c[key] === val;
+          return `<button type="button" class="diy-ctx-pill ${active ? "on" : ""}" data-ctx-set="${key}" data-ctx-val="${val}" data-ctx-vtype="${kind}">${text}</button>`;
+        })
+        .join("")
+    );
+
+  const colorRow = (bKey, label, fallbackHex = "#888888") => {
+    const cur = b[bKey];
+    return `
+      <div class="diy-ctx-crow">
+        <span class="diy-ctx-lbl">${label}</span>
+        <input type="color" class="diy-ctx-color" data-ctx-color="${bKey}" value="${cur || fallbackHex}" aria-label="${label}">
+        <div class="diy-ctx-swatches">
+          ${QUICK_SWATCHES.map(
+            (hex) =>
+              `<button type="button" class="diy-ctx-swatch ${cur?.toLowerCase() === hex ? "on" : ""}" style="background:${hex}" data-ctx-swatch="${hex}" data-ctx-bkey="${bKey}" aria-label="${label} ${hex}"></button>`
+          ).join("")}
+        </div>
+        <button type="button" class="diy-ctx-rst" data-ctx-reset="${bKey}" data-ctx-kind="beauty" title="恢复继承" ${cur == null ? "disabled" : ""}>↺</button>
+      </div>
+    `;
+  };
+
+  const rows = [];
+
+  if (state.ctxCat === "size") {
+    if (zid === "row") {
+      rows.push(
+        cfgSlider("rowHeight", "条目行高", 28, 56, 1),
+        cfgSlider("rowGap", "条目行距", 0, 10, 1),
+        cfgSlider("rowPaddingX", "左右内距", 4, 24, 1),
+        cfgSlider("baseFontSize", "基准字号", 12, 19, 0.5),
+        btySlider("row.border-radius", "行圆角", 0, 40, Math.min(8, c.radiusScale))
+      );
+    } else if (zid === "group") {
+      rows.push(
+        cfgSlider("pagePaddingX", "左右边距", 4, 36, 1),
+        cfgSlider("groupGap", "分组间距", 0, 20, 1),
+        cfgSlider("groupRadius", "分组圆角", 0, 22, 1),
+        cfgSlider("groupIndent", "组内缩进", 0, 28, 2),
+        cfgSlider("contentMaxWidth", "内容限宽", 0, 1200, 40)
+      );
+    } else if (zid === "tabs") {
+      const side = effectiveNavSide();
+      if (side === "left" || side === "right") {
+        rows.push(cfgSlider("sidebarWidth", "侧栏宽度", 140, 280, 4));
+      }
+      rows.push(
+        btySlider("tabs.padding", "导航内距", 0, 40, 5),
+        btySlider("tabs.margin", "导航外距", 0, 40, 10),
+        btySlider("tabs.border-radius", "导航圆角", 0, 40, c.mobileNavStyle === "dock" ? 0 : 26),
+        btySlider("tabs.font-size", "导航字号", 10, 40, 13),
+        btySlider("tabBlur", "毛玻璃", 0, 36, 12)
+      );
+    } else if (zid === "top") {
+      rows.push(
+        btySlider("top.padding", "顶栏内距", 0, 40, 8),
+        cfgSlider("titleScale", "标题缩放", 80, 135, 5),
+        btySlider("top.font-size", "顶栏字号", 10, 40, 16),
+        btySlider("top.border-radius", "顶栏圆角", 0, 40, 0)
+      );
+    } else if (zid === "subnav") {
+      rows.push(
+        btySlider("subnav.padding", "页签内距", 0, 40, 6),
+        btySlider("subnav.font-size", "页签字号", 10, 40, 13),
+        btySlider("subnav.border-radius", "页签圆角", 0, 40, 0),
+        btySlider("subnav.margin", "页签外距", 0, 40, 0)
+      );
+    } else if (zid === "toolbar") {
+      rows.push(
+        btySlider("toolbar.padding", "工具内距", 0, 40, 8),
+        cfgSlider("pagePaddingX", "左右边距", 4, 36, 1),
+        btySlider("toolbar.font-size", "工具字号", 10, 40, 13),
+        btySlider("toolbar.border-radius", "工具圆角", 0, 40, 0)
+      );
+    } else if (zid === "card") {
+      rows.push(
+        cfgSlider("cardGap", "卡片间距", 4, 24, 2),
+        cfgSlider("radiusScale", "全局圆角", 0, 20, 1),
+        btySlider("card.padding", "卡片内距", 0, 40, 12),
+        btySlider("card.border-radius", "卡片圆角", 0, 40, c.radiusScale),
+        btySlider("card.font-size", "卡片字号", 10, 40, Math.round(c.baseFontSize))
+      );
+    } else {
+      rows.push(
+        btySlider(`${zid}.font-size`, "按钮字号", 10, 40, 13),
+        btySlider(`${zid}.border-radius`, "按钮圆角", 0, 40, c.radiusScale),
+        btySlider(`${zid}.padding`, "按钮内距", 0, 40, 8),
+        btySlider(`${zid}.margin`, "按钮外距", 0, 40, 0)
+      );
+    }
+  } else if (state.ctxCat === "style") {
+    if (zid === "row") {
+      const partShort = { handle: "把手", check: "勾选", tk: "Token", peek: "查看", switch: "开关" };
+      const partPills = c.rowOrder
+        .filter((id) => id !== "name")
+        .map((id) => {
+          const off = c.rowHidden.includes(id);
+          return `<button type="button" class="diy-ctx-pill ${off ? "is-off" : "on"}" data-ctx-row-hide="${id}">${partShort[id] || id}</button>`;
+        })
+        .join("");
+      const swLeft = c.rowOrder[0] === "switch";
+      rows.push(
+        cfgPills("长条目名", "entryNameWrap", [["ellipsis", "单行省略"], ["wrap", "完整换行"]]),
+        pillRow(
+          "开关位置",
+          `<button type="button" class="diy-ctx-pill ${!swLeft ? "on" : ""}" data-ctx-sw-side="right">开关靠右</button>` +
+          `<button type="button" class="diy-ctx-pill ${swLeft ? "on" : ""}" data-ctx-sw-side="left">开关靠左（单手）</button>`
+        ),
+        pillRow("行内部件", partPills),
+        cfgPills("标签位置", "badgePosition", [["inline", "紧跟"], ["right", "靠右"], ["newline", "换行"], ["hidden", "隐藏"]]),
+        cfgPills("名称字重", "entryFontWeight", [[400, "常规"], [500, "中等"], [600, "半粗"], [700, "粗体"]], "num"),
+        cfgSlider("switchScale", "开关尺寸", 80, 125, 5)
+      );
+    } else if (zid === "group") {
+      rows.push(
+        cfgPills("分组风格", "groupStyle", [["card", "圆角卡片"], ["stitch", "左侧缝线"], ["flat", "柔底无框"], ["minimal", "极简底线"]]),
+        cfgPills("网格列数", "listColumns", [[1, "单列列表"], [2, "双列网格"]], "num"),
+        cfgSlider("borderStrength", "边框浓度", 0, 220, 10)
+      );
+    } else if (zid === "tabs") {
+      const modPills = MODULE_DEFS.map((m) => {
+        const off = c.hiddenModules.includes(m.id);
+        return `<button type="button" class="diy-ctx-pill ${off ? "is-off" : "on"}" data-ctx-mod-toggle="${m.id}">${m.label}</button>`;
+      }).join("");
+      rows.push(
+        cfgPills("停靠位置", "navPosition", [["auto", "自动"], ["bottom", "底栏"], ["top", "顶栏"], ["left", "左侧"], ["right", "右侧"]]),
+        cfgPills("底栏形态", "mobileNavStyle", [["pill", "灵动胶囊"], ["dock", "经典全字"], ["compact", "纯图标"]]),
+        pillRow(
+          "图文显示",
+          [["", "默认"], ["both", "图文"], ["icon", "纯图标"], ["text", "纯文字"]]
+            .map(([val, lbl]) => `<button type="button" class="diy-ctx-pill ${(b.navMode || "") === val ? "on" : ""}" data-ctx-bset="navMode" data-ctx-val="${val}">${lbl}</button>`)
+            .join("")
+        ),
+        pillRow("显示栏目", modPills)
+      );
+    } else if (zid === "top") {
+      rows.push(
+        cfgPills("顶栏密度", "headerCompact", [[false, "标准顶栏"], [true, "紧凑顶栏"]], "bool"),
+        cfgPills("标题对齐", "headerAlign", [["left", "标题居左"], ["center", "标题居中"]]),
+        cfgPills("备份图标", "hideHeaderBackup", [[false, "显示"], [true, "隐藏"]], "bool")
+      );
+    } else if (zid === "subnav") {
+      const isBottom = c.shellOrder[c.shellOrder.length - 1] === "sub";
+      rows.push(
+        cfgPills("页签风格", "subnavStyle", [["underline", "墨线"], ["pills", "胶囊"], ["segmented", "分段"]]),
+        cfgPills("页签对齐", "subnavAlign", [["left", "居左"], ["center", "居中"], ["stretch", "等宽"]]),
+        pillRow(
+          "上下位置",
+          `<button type="button" class="diy-ctx-pill ${!isBottom ? "on" : ""}" data-ctx-sub-pos="top">置顶</button>` +
+          `<button type="button" class="diy-ctx-pill ${isBottom ? "on" : ""}" data-ctx-sub-pos="bottom">沉底</button>`
+        ),
+        cfgPills("统计条", "hideTokenBar", [[false, "显示 Token"], [true, "隐藏 Token"]], "bool")
+      );
+    } else if (zid === "toolbar") {
+      rows.push(
+        cfgPills("工具位置", "toolbarPosition", [["top", "置顶"], ["bottom", "沉底（单手直达）"]])
+      );
+    } else {
+      rows.push(
+        cfgPills("界面字体", "fontFamily", [["system", "无衬线"], ["serif", "宋体"], ["kai", "楷体"], ["mono", "等宽"], ["rounded", "圆体"]]),
+        cfgSlider("borderStrength", "边框浓度", 0, 220, 10)
+      );
+    }
+  } else {
+    const isHidden = Boolean(b[`${zid}.hidden`]);
+    rows.push(
+      colorRow(`${zid}.color`, "文字色", "#221f1c"),
+      colorRow(`${zid}.background`, "背景色", "#ffffff"),
+      colorRow("tint", "面板底色", "#f8f6f2"),
+      colorRow("thread", "强调主色", "#7a3b4e"),
+      pillRow(
+        "组件显隐",
+        `<button type="button" class="diy-ctx-pill ${!isHidden ? "on" : ""}" data-ctx-zone-hide="${zid}" data-ctx-val="show">显示全部${z.title}</button>` +
+        `<button type="button" class="diy-ctx-pill ${isHidden ? "on" : ""}" data-ctx-zone-hide="${zid}" data-ctx-val="hide">隐藏全部${z.title}</button>`
+      )
+    );
+  }
+
+  rows.push(`
+    <div class="diy-ctx-foot">
+      <span class="diy-ctx-hint">可直接拖拽画布上选框的四边与右下角调大小/圆角</span>
+      <button type="button" class="diy-ctx-more" data-ctx-open-wb="1">全局面板 ↗</button>
+    </div>
+  `);
+
+  bodyEl.innerHTML = rows.join("");
+}
+
+function bindContextBarEvents(root) {
+  const bar = root.querySelector("#diy-ctx-bar");
+  if (!bar) return;
+
+  let slideBefore = null;
+  bar.addEventListener("pointerdown", (e) => {
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.hasAttribute("data-ctx-range")) {
+      slideBefore = structuredClone(draftConfig);
+    }
+  });
+
+  bar.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.hasAttribute("data-ctx-range")) {
+      if (!slideBefore) slideBefore = structuredClone(draftConfig);
+      const key = t.getAttribute("data-ctx-range");
+      const kind = t.getAttribute("data-ctx-kind");
+      const val = Number(t.value);
+      if (!key || !Number.isFinite(val)) return;
+      if (kind === "cfg") {
+        const extra = key === "sidebarWidth" ? { sidebarCompact: false } : {};
+        draftConfig = normalizeDiyConfig({ ...draftConfig, presetId: "custom", ...extra, [key]: val });
+      } else {
+        draftConfig = normalizeDiyConfig({
+          ...draftConfig,
+          presetId: "custom",
+          beauty: { ...draftConfig.beauty, [key]: Math.round(val) }
+        });
+      }
+      queueEdit();
+      syncContextLiveValues();
+      return;
+    }
+
+    if (t instanceof HTMLInputElement && t.hasAttribute("data-ctx-color")) {
+      if (!slideBefore) slideBefore = structuredClone(draftConfig);
+      const bKey = t.getAttribute("data-ctx-color");
+      if (bKey && /^#[a-f\d]{6}$/i.test(t.value)) {
+        draftConfig = normalizeDiyConfig({
+          ...draftConfig,
+          presetId: "custom",
+          beauty: { ...draftConfig.beauty, [bKey]: t.value }
+        });
+        queueEdit();
+      }
+    }
+  });
+
+  bar.addEventListener("change", (e) => {
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement)) return;
+    if (t.hasAttribute("data-ctx-range") || t.hasAttribute("data-ctx-color")) {
+      flushEdit();
+      if (slideBefore && JSON.stringify(slideBefore) !== JSON.stringify(draftConfig)) {
+        const layout = layoutOf(draftStore);
+        layout.profiles[slot] = slideBefore;
+        state.historyPast.push({ layout, slot });
+        if (state.historyPast.length > 40) state.historyPast.shift();
+        state.historyFuture = [];
+        updateSandboxHeader();
+      }
+      slideBefore = null;
+      renderContextBar();
+    }
+  });
+
+  bar.addEventListener("click", (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+
+    if (target.closest("#diy-ctx-close")) {
+      clearSelection();
+      return;
+    }
+
+    const catBtn = target.closest("[data-ctx-cat]");
+    if (catBtn) {
+      state.ctxCat = catBtn.getAttribute("data-ctx-cat") || "size";
+      renderContextBar();
+      return;
+    }
+
+    const targetChip = target.closest("[data-ctx-target]");
+    if (targetChip) {
+      const idx = Number(targetChip.getAttribute("data-ctx-target"));
+      const item = state.inspectedLineage[idx];
+      if (item) selectZoneTarget(item.zoneId, item.el, state.inspectedLineage);
+      return;
+    }
+
+    if (target.closest("[data-ctx-open-wb]")) {
+      if (state.inspectedZone?.zoneId === "button") {
+        beautyTab = "component";
+        zone = "button";
+        state.activeTab = "beauty";
+      } else if (state.inspectedZone?.tab) {
+        state.activeTab = state.inspectedZone.tab;
+      }
+      state.inspectorOpen = true;
+      root.dataset.height = "half";
+      root.setAttribute("data-inspector", "open");
+      syncWbTabButtons();
+      renderContextBar();
+      renderWorkbench();
+      requestAnimationFrame(() => {
+        updateStageFrameDimensions();
+        if (state.stageMode === "fluid") applyStageCss();
+      });
+      return;
+    }
+
+    const stepBtn = target.closest("[data-ctx-step]");
+    if (stepBtn) {
+      const key = stepBtn.getAttribute("data-ctx-step");
+      const kind = stepBtn.getAttribute("data-ctx-kind");
+      const delta = Number(stepBtn.getAttribute("data-delta") || 0);
+      if (!key || !delta) return;
+      if (kind === "cfg") {
+        const extra = key === "sidebarWidth" ? { sidebarCompact: false } : {};
+        pushDraftChange((c) => ({ ...c, presetId: "custom", ...extra, [key]: c[key] + delta }));
+      } else {
+        const min = Number(stepBtn.getAttribute("data-min"));
+        const max = Number(stepBtn.getAttribute("data-max"));
+        const fallback = Number(stepBtn.getAttribute("data-fallback") || 0);
+        const cur = Number(draftConfig.beauty[key] ?? fallback);
+        const nextVal = Math.min(max, Math.max(min, Math.round(cur + delta)));
+        changeBeauty({ [key]: nextVal });
+      }
+      return;
+    }
+
+    const rstBtn = target.closest("[data-ctx-reset]");
+    if (rstBtn) {
+      const key = rstBtn.getAttribute("data-ctx-reset");
+      const kind = rstBtn.getAttribute("data-ctx-kind");
+      if (!key) return;
+      if (kind === "cfg") {
+        pushDraftChange((c) => ({ ...c, presetId: "custom", [key]: DEFAULT_DIY_CONFIG[key] }));
+      } else {
+        changeBeauty({ [key]: undefined });
+      }
+      return;
+    }
+
+    const setBtn = target.closest("[data-ctx-set]");
+    if (setBtn) {
+      const key = setBtn.getAttribute("data-ctx-set");
+      const raw = setBtn.getAttribute("data-ctx-val");
+      const vtype = setBtn.getAttribute("data-ctx-vtype");
+      if (!key || raw == null) return;
+      const val = vtype === "num" ? Number(raw) : vtype === "bool" ? raw === "true" : raw;
+      pushDraftChange((c) => ({ ...c, presetId: "custom", [key]: val }));
+      return;
+    }
+
+    const bsetBtn = target.closest("[data-ctx-bset]");
+    if (bsetBtn) {
+      const bKey = bsetBtn.getAttribute("data-ctx-bset");
+      const val = bsetBtn.getAttribute("data-ctx-val");
+      if (bKey) changeBeauty({ [bKey]: val || undefined });
+      return;
+    }
+
+    const swatchBtn = target.closest("[data-ctx-swatch]");
+    if (swatchBtn) {
+      const hex = swatchBtn.getAttribute("data-ctx-swatch");
+      const bKey = swatchBtn.getAttribute("data-ctx-bkey");
+      if (bKey && hex) changeBeauty({ [bKey]: hex });
+      return;
+    }
+
+    const rowHideBtn = target.closest("[data-ctx-row-hide]");
+    if (rowHideBtn) {
+      const partId = rowHideBtn.getAttribute("data-ctx-row-hide");
+      if (partId && partId !== "name") {
+        pushDraftChange((c) => {
+          const has = c.rowHidden.includes(partId);
+          return { ...c, presetId: "custom", rowHidden: has ? c.rowHidden.filter((x) => x !== partId) : [...c.rowHidden, partId] };
+        });
+      }
+      return;
+    }
+
+    const swSideBtn = target.closest("[data-ctx-sw-side]");
+    if (swSideBtn) {
+      const wantLeft = swSideBtn.getAttribute("data-ctx-sw-side") === "left";
+      pushDraftChange((c) => {
+        const rest = c.rowOrder.filter((id) => id !== "switch");
+        return { ...c, presetId: "custom", rowOrder: wantLeft ? ["switch", ...rest] : [...rest, "switch"] };
+      });
+      return;
+    }
+
+    const modToggleBtn = target.closest("[data-ctx-mod-toggle]");
+    if (modToggleBtn) {
+      const modId = modToggleBtn.getAttribute("data-ctx-mod-toggle");
+      if (!modId) return;
+      const isOff = draftConfig.hiddenModules.includes(modId);
+      if (!isOff) {
+        const visibleMods = MODULE_DEFS.filter((m) => !draftConfig.hiddenModules.includes(m.id));
+        if (visibleMods.length <= 1 && visibleMods[0]?.id === modId) {
+          showToast("至少保留 1 个可见栏目");
+          return;
+        }
+      }
+      pushDraftChange((c) => ({
+        ...c,
+        presetId: "custom",
+        hiddenModules: isOff ? c.hiddenModules.filter((id) => id !== modId) : [...new Set([...c.hiddenModules, modId])]
+      }));
+      return;
+    }
+
+    const subPosBtn = target.closest("[data-ctx-sub-pos]");
+    if (subPosBtn) {
+      const wantBottom = subPosBtn.getAttribute("data-ctx-sub-pos") === "bottom";
+      pushDraftChange((c) => ({
+        ...c,
+        presetId: "custom",
+        shellOrder: wantBottom ? ["top", "main", "sub"] : ["top", "sub", "main"]
+      }));
+      return;
+    }
+
+    const zoneHideBtn = target.closest("[data-ctx-zone-hide]");
+    if (zoneHideBtn) {
+      const targetZone = zoneHideBtn.getAttribute("data-ctx-zone-hide");
+      const wantHide = zoneHideBtn.getAttribute("data-ctx-val") === "hide";
+      if (targetZone) changeBeauty({ [`${targetZone}.hidden`]: wantHide || undefined });
+    }
+  });
+}
+
+function refreshInspectMetrics() {
+  if (!state.inspectedZone) {
+    syncSelectBox();
+    return;
+  }
+  const z = state.inspectedZone;
+  z.metrics = describeZoneMetrics(z.zoneId, state.inspectedEl);
   renderInspectFloat();
+  syncContextLiveValues();
+  syncSelectBox();
 }
 
 function renderInspectFloat() {
@@ -1497,6 +2794,7 @@ function handleQuickAction(btn) {
     zone=state.inspectedZone.zoneId;
     state.inspectorOpen=true;
     byId("diy-sandbox").dataset.inspector="open";
+    renderContextBar();
     state.activeTab="beauty";
     syncWbTabButtons();
     renderWorkbench();
@@ -2441,10 +3739,10 @@ function bindSandboxEvents(root) {
         b.classList.toggle("on", b === imodeBtn);
       });
       if (state.interactMode === "play") {
-        state.inspectedZone = null;
-        renderInspectFloat();
+        clearSelection();
+      } else {
+        updateStageFrameDimensions();
       }
-      updateStageFrameDimensions();
       showToast(state.interactMode === "inspect" ? "点选模式：点击画布区块快速排版" : "试用模式：可正常操作麦当劳功能");
       return;
     }
@@ -2453,18 +3751,18 @@ function bindSandboxEvents(root) {
     if (target.closest("#diy-toggle-panel-btn")) {
       root.dataset.height = "half"; state.inspectorOpen = !state.inspectorOpen;
       root.setAttribute("data-inspector", state.inspectorOpen ? "open" : "closed");
+      renderContextBar();
       requestAnimationFrame(() => {
         updateStageFrameDimensions();
         if (state.stageMode === "fluid") applyStageCss();
+        syncSelectBox();
       });
       return;
     }
 
     // 关闭快编浮动条
     if (target.closest("#diy-inspect-dismiss")) {
-      state.inspectedZone = null;
-      renderInspectFloat();
-      renderWorkbench();
+      clearSelection();
       return;
     }
 
@@ -2490,7 +3788,11 @@ function bindSandboxEvents(root) {
       const pid = presetCard.getAttribute("data-preset-id");
       if (pid) {
         state.inspectedZone = null;
+        state.inspectedEl = null;
+        state.inspectedLineage = [];
         renderInspectFloat();
+        renderContextBar();
+        syncSelectBox();
         const nextCfg = applyPresetTemplate(pid, {
           preserveModulesFrom: pid === "default" ? null : draftConfig
         });
@@ -2929,6 +4231,9 @@ export function openSandbox(bridge, { tab = null, recover = false } = {}) {
   state.sandboxOpen = true;
   updateCompare();
   state.inspectedZone = null;
+  state.inspectedEl = null;
+  state.inspectedLineage = [];
+  state.activeHandleHud = "";
   if (tab && ["presets", "modules", "shell", "list", "type","beauty"].includes(tab)) {
     state.activeTab = tab;
   }
@@ -2955,6 +4260,8 @@ export function openSandbox(bridge, { tab = null, recover = false } = {}) {
   syncWbTabButtons();
   renderWorkbench();
   renderInspectFloat();
+  renderContextBar();
+  syncSelectBox();
   updateSandboxHeader();
   if (recover) openProfiles(true);
   return true;
@@ -2965,6 +4272,8 @@ export function closeSandbox({ keepMcdOpen = false } = {}) {
   flushEdit();
   cancelAnimationFrame(previewFrame);
   previewFrame=0;
+  cancelAnimationFrame(selectBoxFrame);
+  selectBoxFrame=0;
   comparing=false;
   clearTimeout(lintTimer);
   clearMarks();
@@ -3037,6 +4346,7 @@ function installControls(root) {
     comparing=!comparing;
     updateCompare();
     applyStageCss();
+    syncSelectBox();
   };
   const movable = ["compare","profiles-btn","viewport-seg","safe-label","page-select","share-btn","sync-btn","reset-draft-btn"].map(id => {
     const control = byId("diy-" + id);
@@ -3078,6 +4388,12 @@ function installControls(root) {
     state.inspectorOpen = height !== "preview";
     root.dataset.inspector = state.inspectorOpen ? "open" : "closed";
     root.dataset.height = height;
+    renderContextBar();
+    requestAnimationFrame(() => {
+      updateStageFrameDimensions();
+      if (state.stageMode === "fluid") applyStageCss();
+      syncSelectBox();
+    });
   };
   const editor = byId("diy-full-css");
   byId("diy-css-cancel").onclick = () => {
@@ -3125,6 +4441,7 @@ function startSession(root) {
   root.append(probe);
   function measure() {
     root.arrangeTools();
+    if (state.inspectedZone) renderContextBar();
     const vv = window.visualViewport;
     const h = Math.round(vv?.height || innerHeight);
     const y = Math.max(0, Math.round(vv?.offsetTop || 0));
@@ -3152,6 +4469,7 @@ function startSession(root) {
         if(el===document.activeElement)el?.scrollIntoView({block:"center",behavior:"instant"});
       });
     }
+    scheduleSyncSelectBox();
   }
   window.visualViewport?.addEventListener("resize", enqueueMeasure, opts);
   window.visualViewport?.addEventListener("scroll", enqueueMeasure, opts);
@@ -3168,6 +4486,7 @@ function guardStage() {
   stageGuard = new MutationObserver(() => {
     if(!state.sandboxOpen)return;
     scheduleLint();
+    scheduleSyncSelectBox();
     if(!host.hidden && host.parentNode===byId("diy-stage-mount"))return;
     const now=performance.now();
     if(now-since>1000){since=now;recoveries=0}
@@ -3178,7 +4497,10 @@ function guardStage() {
     }
     ensureMcdMountedInStage();
   });
-  host.addEventListener("scroll",()=>{if(byId("diy-lint-output"))scheduleLint()},{capture:true,signal:session.signal});
+  host.addEventListener("scroll",()=>{
+    if(byId("diy-lint-output"))scheduleLint();
+    if(state.inspectedZone && state.interactMode==="inspect")scheduleSyncSelectBox();
+  },{capture:true,passive:true,signal:session.signal});
   stageGuard.observe(host, {attributes:true,attributeFilter:["hidden","data-pa-page-key"]});
   stageGuard.observe(byId("diy-stage-mount"), {childList:true});
 }
@@ -3233,7 +4555,7 @@ function onSandboxKeyDown(e) {
   }
   stop();
   if (input) el?.blur();
-  else if (state.inspectedZone) byId("diy-inspect-dismiss")?.click();
+  else if (state.inspectedZone) clearSelection();
   else requestExit();
 }
 
@@ -3272,8 +4594,12 @@ const controlsCss = `
 #diy-warning {background:#fff1ce;color:#854300;border:0;padding:6px}
 #diy-sandbox .beauty-row {display:flex;align-items:center;gap:6px;margin-block:9px;font-size:13px}
 #diy-sandbox .beauty-row>span {flex:1;min-width:78px}
-#diy-sandbox .beauty-box :is(input,select) {max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--ds-line);border-radius:8px;background:var(--ds-surface,#fff);color:var(--ds-ink);font:inherit;min-height:34px;padding:4px}
-#diy-sandbox .beauty-row :is(input,select){width:46%}
+#diy-sandbox .beauty-box :is(input:not([type=range]),select) {max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--ds-line);border-radius:8px;background:var(--ds-surface,#fff);color:var(--ds-ink);font:inherit;min-height:34px;padding:4px}
+#diy-sandbox .beauty-row :is(input:not([type=range]),select){width:46%}
+#diy-sandbox .beauty-row .beauty-num {display:flex;align-items:center;gap:6px;width:54%;min-width:0}
+#diy-sandbox .beauty-row .beauty-num input[type=range] {flex:1;min-width:0;height:6px;accent-color:var(--ds-ink);cursor:pointer;margin:0}
+#diy-sandbox .beauty-row .beauty-num b {min-width:36px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
+#diy-sandbox .beauty-row .beauty-num b.is-inherit {color:var(--ds-ink-3);font-weight:500}
 #diy-sandbox .beauty-row input[type=checkbox]{width:24px}
 #diy-sandbox .beauty-row input[type=color]{width:58px}
 #diy-sandbox .beauty-box .diy-btn{min-height:32px}
@@ -3585,22 +4911,65 @@ function renderBeauty(container){
     let input;
     if(typeof type==="object"){
       input=choices(row,{"":"继承",...type},b[k]??"",name,v=>apply(v||undefined));
+    }else if(typeof type==="number"){
+      const wrap=create(row,"div","beauty-num");
+      input=create(wrap,"input");
+      input.type="range";
+      input.min=type;
+      input.max=max;
+      input.step=1;
+      input.setAttribute("aria-label",name);
+      const inherited=Number(draftConfig[k.split(".")[1]]);
+      const fallback=Number.isFinite(inherited)?Math.min(max,Math.max(type,Math.round(inherited))):Math.round((type+max)/2);
+      input.value=String(b[k]??fallback);
+      const badge=create(wrap,"b",b[k]==null?"is-inherit":"",b[k]==null?"继承":String(b[k]));
+      let slideBefore=null;
+      input.addEventListener("pointerdown",()=>{slideBefore=structuredClone(draftConfig)});
+      input.oninput=()=>{
+        if(!slideBefore)slideBefore=structuredClone(draftConfig);
+        const val=Math.round(Number(input.value));
+        draftConfig=normalizeDiyConfig({...draftConfig,presetId:"custom",beauty:{...draftConfig.beauty,[k]:val}});
+        badge.textContent=String(val);
+        badge.classList.remove("is-inherit");
+        reset.disabled=false;
+        queueEdit();
+      };
+      input.onchange=()=>{
+        const val=Math.round(Number(input.value));
+        badge.textContent=String(val);
+        badge.classList.remove("is-inherit");
+        if(slideBefore){
+          draftConfig=normalizeDiyConfig({...draftConfig,presetId:"custom",beauty:{...draftConfig.beauty,[k]:val}});
+          reset.disabled=false;
+          flushEdit();
+          applyStageCss();
+          if(JSON.stringify(slideBefore)!==JSON.stringify(draftConfig)){
+            const layout=layoutOf(draftStore);
+            layout.profiles[slot]=slideBefore;
+            state.historyPast.push({layout,slot});
+            if(state.historyPast.length>40)state.historyPast.shift();
+            state.historyFuture=[];
+          }
+          slideBefore=null;
+          updateSandboxHeader();
+          refreshInspectMetrics();
+        }else{
+          apply(val);
+        }
+      };
     }else{
       input=create(row,"input");
-      input.type=type==="check"?"checkbox":type==="color"?"color":typeof type==="number"?"number":"text";
+      input.type=type==="check"?"checkbox":type==="color"?"color":"text";
       input.setAttribute("aria-label",name);
       if(input.type==="checkbox")input.checked=!!b[k];
       else if(input.type==="color")input.value=b[k]??"#888888";
       else{
         input.value=b[k]??"";
         input.placeholder="继承";
-        if(typeof type==="number"){
-          input.min=type;input.max=max;
-          input.placeholder=String(draftConfig[k.split(".")[1]]??(type+"–"+max));
-        }else input.maxLength=type==="image"?131072:24;
+        input.maxLength=type==="image"?131072:24;
       }
       input.onchange=()=>{
-        const val=input.type==="checkbox"?input.checked||undefined:input.value.trim()===""?undefined:typeof type==="number"?Number(input.value):input.value.trim();
+        const val=input.type==="checkbox"?input.checked||undefined:input.value.trim()===""?undefined:input.value.trim();
         apply(val);
       };
     }
